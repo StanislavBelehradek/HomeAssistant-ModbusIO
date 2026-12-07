@@ -33,6 +33,7 @@ class BoardEntities:
         self.availability_topic = f"modbusio/{self.slug}/status"
         self.read_time_topic = f"modbusio/{self.slug}/read_time"
         self.write_time_topic = f"modbusio/{self.slug}/write_time"
+        self.baudrate_topic = f"modbusio/{self.slug}/baudrate"
 
     def input_topic(self, index: int) -> str:
         return f"modbusio/{self.slug}/input/{index + 1}/state"
@@ -134,6 +135,21 @@ class BoardEntities:
 
     def write_time_discovery(self, discovery_prefix: str) -> tuple[str, dict[str, Any]]:
         return self.io_time_discovery(discovery_prefix, "write_time", "Modbus Write Time", self.write_time_topic)
+
+    def baudrate_discovery(self, discovery_prefix: str) -> tuple[str, dict[str, Any]]:
+        object_id = f"{self.slug}_baudrate"
+        topic = f"{discovery_prefix}/sensor/modbusio/{object_id}/config"
+        payload = {
+            "name": f"{self.board.name} Modbus Baud Rate",
+            "unique_id": f"modbusio_{object_id}",
+            "object_id": object_id,
+            "state_topic": self.baudrate_topic,
+            "unit_of_measurement": "baud",
+            "entity_category": "diagnostic",
+            "availability_topic": self.availability_topic,
+            "device": self.device_info(),
+        }
+        return topic, payload
 
     def device_info(self) -> dict[str, Any]:
         return {

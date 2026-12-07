@@ -1,5 +1,5 @@
 name: "Modbus IO (Eletechsup)"
-version: "0.1.16"
+version: "0.1.17"
 slug: "modbusio"
 description: "Control and monitor Eletechsup Modbus RTU IO boards (M23IOxx relay/opto-input boards) via MQTT discovery."
 url: "https://github.com/StanislavBelehradek/HomeAssistant-ModbusIO"
@@ -34,8 +34,6 @@ schema:
   boards:
     - name: "str"
       port: "str"
-      baudrate: "int"
-      parity: "list(N|E|O)"
       address: "int(1,247)"
       poll_interval_ms: "int(0,60000)"
       type: "list(M23IOA08|M23IOB16|M23IOC24|M23IOD32|M23IOE48|M23IOF64)"

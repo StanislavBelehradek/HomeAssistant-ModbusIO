@@ -105,6 +105,13 @@ class IoBoard:
         """Average write_registers() call duration in ms, over the last POLL_TIME_WINDOW_S."""
         return self._write_durations.average_ms
 
+    @property
+    def baudrate(self) -> int | None:
+        """Active detected baud rate, or None for simulated or unreachable boards."""
+        if self._master is None:
+            return None
+        return self._master.board_baudrate(self.address)
+
     def set_output(self, index: int, value: bool) -> None:
         """Set a single 0-based output bit; written to the bus on the next poll."""
         self.outputs[index] = value

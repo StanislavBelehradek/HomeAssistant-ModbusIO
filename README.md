@@ -15,12 +15,13 @@ Assistant Core's Python environment.
 
 - Talks Modbus RTU over a serial port (`pyserial`/`pymodbus`) to Eletechsup
   M23IOxx boards, one or more per bus (each board has its own slave address).
-  Boards on the same `port`/`baudrate`/`parity` share a single serial
-  connection; boards with different serial settings get their own.
+  Boards on the same `port` share one serial connection, with settings
+  switched as necessary between requests.
 - Publishes each board's digital inputs as `binary_sensor` entities and
   outputs as `switch` entities via MQTT discovery.
 - Configurable per-board mode: `input`, `output`, or `input_output`.
-- Configurable per-board poll interval and serial parameters (port/baudrate/parity).
+- Detects each board's baud rate and configures it for 115200 baud.
+- Configurable per-board poll interval and serial port; parity is always none.
 - Individual input/output points can be exposed as a `button` or `light`
   entity instead of the default `binary_sensor`/`switch`, directly from the
   add-on's configuration (no separate custom component needed).
@@ -33,7 +34,7 @@ Assistant Core's Python environment.
 1. In Home Assistant, go to **Settings → Add-ons → Add-on Store → ⋮ →
    Repositories**, and add this repository's URL.
 2. Install the **Modbus IO (Eletechsup)** add-on that appears in the store.
-3. Configure the add-on: serial port/baudrate, MQTT broker connection, and
+3. Configure the add-on: serial port, MQTT broker connection, and
    the list of boards (name, slave address, board type, mode).
 4. Start the add-on. The configured inputs/outputs will appear in Home
    Assistant once MQTT discovery messages are published.
@@ -45,9 +46,34 @@ Assistant Core's Python environment.
 | `mqtt_host` / `mqtt_port` / `mqtt_username` / `mqtt_password` | Fallback MQTT broker connection details, only used if the Supervisor-managed broker (see below) isn't available. |
 | `discovery_prefix` | MQTT discovery prefix configured in the Home Assistant MQTT integration (default `homeassistant`). |
 | `long_press_time_ms` / `double_click_time_ms` | Global timing (milliseconds) used by all `button` entities to detect a long press and to distinguish a single click from a double click. |
-| `boards` | List of boards, each with its own serial connection: `name`, `address` (Modbus slave address, 1-247), `type` (`M23IOA08`, `M23IOB16`, `M23IOC24`, `M23IOD32`, `M23IOE48`, `M23IOF64`), `mode` (`input`, `output`, `input_output`), `port` (serial device, e.g. `/dev/ttyUSB0`, or `dummy` - see below), `baudrate`, `parity` (`N`/`E`/`O`), `poll_interval_ms` (milliseconds between input polls of this board's bus). Boards sharing the same `port`/`baudrate`/`parity` reuse the same serial connection. |
+| `boards` | List of boards: `name`, `address` (Modbus slave address, 1-247, unique on each port), `type` (`M23IOA08`, `M23IOB16`, `M23IOC24`, `M23IOD32`, `M23IOE48`, `M23IOF64`), `mode` (`input`, `output`, `input_output`), `port` (serial device, e.g. `/dev/ttyUSB0`, or `dummy` - see below), `poll_interval_ms` (milliseconds between input polls). Boards sharing a port reuse the same serial connection. |
 | `entities` | Optional list of per-point entity overrides: `name` (friendly name), `board` (must match a `boards[].name`), `point` (`input-N` or `output-N`, 1-based), `type` (`button` for an input, `light` for an output). Points not listed here keep the default `binary_sensor`/`switch` entity. |
 | `covers` | Optional list of `cover` entities, each combining two of a board's output points: `name` (friendly name), `board` (must match a `boards[].name`), `output_first`/`output_second` (1-based output point numbers, claimed by this cover instead of getting the default `switch`/`light` entity), `control_mode` (`up_down` or `move_direction` - see below), `open_time_s` (seconds for a full open/close travel, used to simulate position). |
+
+Existing configurations should remove `baudrate` and `parity` from each board.
+Boards previously using even or odd parity must be changed to no parity before
+they can communicate with the add-on.
+
+### Baud-rate detection
+
+At startup the add-on probes each board at 115200, then 9600, then
+1200, 2400, 4800, 19200, 38400 and 57600 baud. The configured address must
+match the board, and the board must use no parity (8N1).
+After three consecutive communication failures the add-on probes again,
+allowing a replacement or power-cycled board to be found. An unreachable board
+is retried periodically; its port and address remain in the configuration.
+The saved baud setting is also checked every 30 seconds during polling, so a
+replacement already using the same speed can be configured.
+
+If needed, the add-on writes and verifies the board's 115200 baud setting.
+The [23IO protocol](https://forum.iobroker.net/assets/uploads/files/1776068755688-23ioxxx-modbus-rtu-command-1-default.pdf)
+requires a board power cycle for that setting to take effect. Until then the
+add-on continues at the detected speed and logs a warning. A shared bus can
+temporarily contain boards running at different speeds; each request uses the
+corresponding board's detected speed.
+Each board has a diagnostic **Modbus Baud Rate** sensor showing its active
+detected speed, not the saved speed awaiting a power cycle. It reports
+`unknown` for simulated boards and when communication is uncertain.
 
 ### Button and light entities
 
@@ -109,9 +135,8 @@ a real serial connection - useful for testing the MQTT entities without any
 hardware attached. No Modbus traffic is sent; instead, whatever is written to
 an output is looped back and reported on the matching input, so an
 `input_output` board mirrors its outputs onto its inputs one poll interval
-later. `baudrate`/`parity` are still required but ignored, and (as with a
-real bus) boards sharing the same `port`/`baudrate`/`parity` share one
-simulated bus, so give each board on it a distinct `address`.
+later. No baud-rate detection or board configuration is performed for
+simulated boards.
 
 ### MQTT broker discovery
 
