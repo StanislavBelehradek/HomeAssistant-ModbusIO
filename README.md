@@ -39,6 +39,18 @@ Assistant Core's Python environment.
 4. Start the add-on. The configured inputs/outputs will appear in Home
    Assistant once MQTT discovery messages are published.
 
+### Beta channel
+
+To test upcoming versions before they reach the stable release, add this
+repository URL with the `#beta` suffix in Home Assistant:
+
+```text
+https://github.com/StanislavBelehradek/HomeAssistant-ModbusIO#beta
+```
+
+The beta channel appears as **Home Assistant ModbusIO application (beta)** so
+you can distinguish it from the stable repository.
+
 ## Configuration
 
 | Option | Description |
