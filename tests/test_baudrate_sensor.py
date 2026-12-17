@@ -76,6 +76,13 @@ class BaudrateSensorTests(unittest.TestCase):
             target(*args)
             client.on_connect(client, None, None, 0)
 
+        def publish_side_effect(topic, payload, retain=False):
+            if topic == "modbusio/_discovery_sync":
+                client.on_message(client, None, types.SimpleNamespace(
+                    topic=topic, payload=payload.encode(), retain=retain,
+                ))
+
+        client.publish.side_effect = publish_side_effect
         client.loop_forever.side_effect = run_loop
         with patch.object(main, "_load_options", return_value={}), \
                 patch.object(main, "_log_serial_devices"), \
@@ -119,6 +126,56 @@ class BaudrateSensorTests(unittest.TestCase):
         self.assertEqual(masters, [master])
         self.assertEqual([board.address for board in boards], [1, 2, 1])
         self.assertIn("uses no parity", logs.output[0])
+
+
+    def test_stale_discovery_topics_are_cleared_before_publishing_new_configs(self):
+        main = import_main()
+        board = IoBoard("Test Board", None, 1, "M23IOA08", "output", 100)
+        client = Mock()
+        event = Mock()
+        event.is_set.return_value = True
+
+        def subscribe_side_effect(topic):
+            if topic == "homeassistant/+/modbusio/+/config":
+                client.on_message(client, None, types.SimpleNamespace(
+                    topic="homeassistant/light/modbusio/test_board_output_99_light/config",
+                    payload=b'{"name": "Old Light"}',
+                    retain=True,
+                ))
+                client.on_message(client, None, types.SimpleNamespace(
+                    topic="homeassistant/switch/modbusio/test_board_output_1/config",
+                    payload=b'{"name": "Test Board Output 1"}',
+                    retain=True,
+                ))
+
+        def publish_side_effect(topic, payload, retain=False):
+            if topic == "modbusio/_discovery_sync":
+                client.on_message(client, None, types.SimpleNamespace(
+                    topic=topic, payload=payload.encode(), retain=retain,
+                ))
+
+        client.subscribe.side_effect = subscribe_side_effect
+        client.publish.side_effect = publish_side_effect
+        client.loop_forever.side_effect = lambda: client.on_connect(client, None, None, 0)
+
+        with patch.object(main, "_load_options", return_value={}), \
+                patch.object(main, "_log_serial_devices"), \
+                patch.object(main, "_build_boards", return_value=([board], [])), \
+                patch.object(main, "_mqtt_settings", return_value=("broker", 1883, None, None)), \
+                patch.object(main.mqtt, "Client", return_value=client, create=True), \
+                patch.object(main.threading, "Event", return_value=event), \
+                patch.object(main.threading, "Thread", return_value=Mock()), \
+                patch.object(main.signal, "signal"):
+            main.main()
+
+        calls = [(c.args[0], c.args[1], c.kwargs.get("retain")) for c in client.publish.call_args_list]
+        clear_idx = calls.index(("homeassistant/light/modbusio/test_board_output_99_light/config", "", True))
+        pub_idx = next(
+            i for i, (t, p, r) in enumerate(calls)
+            if t == "homeassistant/switch/modbusio/test_board_output_1/config" and p != "" and r
+        )
+        self.assertLess(clear_idx, pub_idx)
+        self.assertNotIn(("homeassistant/switch/modbusio/test_board_output_1/config", "", True), calls)
 
 
 if __name__ == "__main__":

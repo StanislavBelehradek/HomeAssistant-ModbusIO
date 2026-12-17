@@ -238,56 +238,148 @@ def main() -> None:
 
         button_detectors[(board_name, index)] = ButtonDetector(long_press_s, double_click_s, _on_state)
 
+    discovery_wildcard = f"{discovery_prefix}/+/modbusio/+/config"
+    sync_topic = "modbusio/_discovery_sync"
+    active_discovery_topics: set[str] = set()
+    for board in boards:
+        board_entities = entities[board.name]
+        active_discovery_topics.add(board_entities.read_time_discovery(discovery_prefix)[0])
+        active_discovery_topics.add(board_entities.write_time_discovery(discovery_prefix)[0])
+        active_discovery_topics.add(board_entities.baudrate_discovery(discovery_prefix)[0])
+        if board.mode in ("input", "input_output"):
+            for index in range(board.io_count):
+                if (board.name, index) in button_overrides:
+                    active_discovery_topics.add(
+                        board_entities.input_button_discovery(
+                            discovery_prefix, index, button_overrides[(board.name, index)]
+                        )[0]
+                    )
+                else:
+                    active_discovery_topics.add(board_entities.input_discovery(discovery_prefix, index)[0])
+        if board.mode in ("output", "input_output"):
+            claimed = claimed_outputs.get(board.name, set())
+            for index in range(board.io_count):
+                if index in claimed:
+                    continue
+                if (board.name, index) in light_overrides:
+                    active_discovery_topics.add(
+                        board_entities.output_light_discovery(
+                            discovery_prefix, index, light_overrides[(board.name, index)]
+                        )[0]
+                    )
+                else:
+                    active_discovery_topics.add(board_entities.output_discovery(discovery_prefix, index)[0])
+    for cover_ent in cover_entities:
+        active_discovery_topics.add(cover_ent.discovery(discovery_prefix)[0])
+
+    state_lock = threading.Lock()
+    stale_discovery_topics: set[str] = set()
+    discovery_published = False
+    discovery_timer: threading.Timer | None = None
+
+    def _is_discovery_topic(topic: str) -> bool:
+        return (
+            topic.startswith(f"{discovery_prefix}/")
+            and "/modbusio/" in topic
+            and topic.endswith("/config")
+        )
+
+    def finish_discovery() -> None:
+        nonlocal discovery_published, discovery_timer
+        with state_lock:
+            if discovery_published:
+                return
+            discovery_published = True
+            if discovery_timer is not None:
+                discovery_timer.cancel()
+                discovery_timer = None
+            client.unsubscribe(discovery_wildcard)
+            client.unsubscribe(sync_topic)
+            for stale_topic in sorted(stale_discovery_topics):
+                _LOGGER.info("Removing stale MQTT discovery topic: %s", stale_topic)
+                client.publish(stale_topic, "", retain=True)
+            stale_discovery_topics.clear()
+
+            _LOGGER.info("Connected to MQTT broker, publishing %d board(s)", len(boards))
+            for board in boards:
+                board_entities = entities[board.name]
+                client.publish(board_entities.availability_topic, "online", retain=True)
+
+                topic, payload = board_entities.read_time_discovery(discovery_prefix)
+                client.publish(topic, dumps(payload), retain=True)
+                topic, payload = board_entities.write_time_discovery(discovery_prefix)
+                client.publish(topic, dumps(payload), retain=True)
+                topic, payload = board_entities.baudrate_discovery(discovery_prefix)
+                client.publish(topic, dumps(payload), retain=True)
+                baudrate = board.baudrate
+                client.publish(board_entities.baudrate_topic, str(baudrate) if baudrate is not None else "unknown", retain=True)
+
+                if board.mode in ("input", "input_output"):
+                    for index in range(board.io_count):
+                        button_name = button_overrides.get((board.name, index))
+                        if (board.name, index) in button_overrides:
+                            topic, payload = board_entities.input_button_discovery(discovery_prefix, index, button_name)
+                            client.publish(topic, dumps(payload), retain=True)
+                            client.publish(board_entities.input_button_topic(index), "none", retain=True)
+                        else:
+                            topic, payload = board_entities.input_discovery(discovery_prefix, index)
+                            client.publish(topic, dumps(payload), retain=True)
+                            client.publish(board_entities.input_topic(index), "OFF", retain=True)
+
+                if board.mode in ("output", "input_output"):
+                    claimed = claimed_outputs.get(board.name, set())
+                    for index in range(board.io_count):
+                        if index in claimed:
+                            continue
+                        light_name = light_overrides.get((board.name, index))
+                        if (board.name, index) in light_overrides:
+                            topic, payload = board_entities.output_light_discovery(discovery_prefix, index, light_name)
+                        else:
+                            topic, payload = board_entities.output_discovery(discovery_prefix, index)
+                        client.publish(topic, dumps(payload), retain=True)
+                        client.publish(board_entities.output_state_topic(index), "OFF", retain=True)
+                        command_topic = board_entities.output_command_topic(index)
+                        output_topics[command_topic] = (board, index)
+                        client.subscribe(command_topic)
+
+            for cover_ent in cover_entities:
+                topic, payload = cover_ent.discovery(discovery_prefix)
+                client.publish(topic, dumps(payload), retain=True)
+                client.subscribe(cover_ent.command_topic)
+                client.subscribe(cover_ent.set_position_topic)
+
     def on_connect(client: mqtt.Client, _userdata, _flags, _rc) -> None:
-        _LOGGER.info("Connected to MQTT broker, publishing %d board(s)", len(boards))
-        for board in boards:
-            board_entities = entities[board.name]
-            client.publish(board_entities.availability_topic, "online", retain=True)
-
-            topic, payload = board_entities.read_time_discovery(discovery_prefix)
-            client.publish(topic, dumps(payload), retain=True)
-            topic, payload = board_entities.write_time_discovery(discovery_prefix)
-            client.publish(topic, dumps(payload), retain=True)
-            topic, payload = board_entities.baudrate_discovery(discovery_prefix)
-            client.publish(topic, dumps(payload), retain=True)
-            baudrate = board.baudrate
-            client.publish(board_entities.baudrate_topic, str(baudrate) if baudrate is not None else "unknown", retain=True)
-
-            if board.mode in ("input", "input_output"):
-                for index in range(board.io_count):
-                    button_name = button_overrides.get((board.name, index))
-                    if (board.name, index) in button_overrides:
-                        topic, payload = board_entities.input_button_discovery(discovery_prefix, index, button_name)
-                        client.publish(topic, dumps(payload), retain=True)
-                        client.publish(board_entities.input_button_topic(index), "none", retain=True)
-                    else:
-                        topic, payload = board_entities.input_discovery(discovery_prefix, index)
-                        client.publish(topic, dumps(payload), retain=True)
-                        client.publish(board_entities.input_topic(index), "OFF", retain=True)
-
-            if board.mode in ("output", "input_output"):
-                claimed = claimed_outputs.get(board.name, set())
-                for index in range(board.io_count):
-                    if index in claimed:
-                        continue
-                    light_name = light_overrides.get((board.name, index))
-                    if (board.name, index) in light_overrides:
-                        topic, payload = board_entities.output_light_discovery(discovery_prefix, index, light_name)
-                    else:
-                        topic, payload = board_entities.output_discovery(discovery_prefix, index)
-                    client.publish(topic, dumps(payload), retain=True)
-                    client.publish(board_entities.output_state_topic(index), "OFF", retain=True)
-                    command_topic = board_entities.output_command_topic(index)
-                    output_topics[command_topic] = (board, index)
-                    client.subscribe(command_topic)
-
-        for cover_ent in cover_entities:
-            topic, payload = cover_ent.discovery(discovery_prefix)
-            client.publish(topic, dumps(payload), retain=True)
-            client.subscribe(cover_ent.command_topic)
-            client.subscribe(cover_ent.set_position_topic)
+        nonlocal discovery_published, discovery_timer
+        if _rc != 0:
+            _LOGGER.error("MQTT connection failed with code %s", _rc)
+            return
+        with state_lock:
+            discovery_published = False
+            stale_discovery_topics.clear()
+            if discovery_timer is not None:
+                discovery_timer.cancel()
+            discovery_timer = threading.Timer(1.0, finish_discovery)
+            discovery_timer.daemon = True
+            discovery_timer.start()
+        client.subscribe(discovery_wildcard)
+        client.subscribe(sync_topic)
+        client.publish(sync_topic, "1", retain=False)
 
     def on_message(client: mqtt.Client, _userdata, message: mqtt.MQTTMessage) -> None:
+        if message.topic == sync_topic:
+            finish_discovery()
+            return
+        if _is_discovery_topic(message.topic):
+            with state_lock:
+                if (
+                    not discovery_published
+                    and message.retain
+                    and message.payload
+                    and message.topic not in active_discovery_topics
+                ):
+                    stale_discovery_topics.add(message.topic)
+            return
+
         payload = message.payload.decode("utf-8")
 
         cover_controller = cover_command_topics.get(message.topic)
@@ -349,6 +441,8 @@ def main() -> None:
     def handle_shutdown(_signum: int, _frame: FrameType | None) -> None:
         _LOGGER.info("Shutting down")
         stop_event.set()
+        if discovery_timer is not None:
+            discovery_timer.cancel()
         for board_entities in entities.values():
             client.publish(board_entities.availability_topic, "offline", retain=True)
         client.disconnect()
