@@ -91,6 +91,7 @@ class BaudrateSensorTests(unittest.TestCase):
                 patch.object(main.mqtt, "Client", return_value=client, create=True), \
                 patch.object(main.threading, "Event", return_value=event), \
                 patch.object(main.threading, "Thread", side_effect=thread_factory), \
+                patch.object(main.threading, "Timer", return_value=Mock()), \
                 patch.object(main.signal, "signal"), \
                 patch.object(main.time, "monotonic", side_effect=[100, 100, 102]):
             main.main()
@@ -165,6 +166,7 @@ class BaudrateSensorTests(unittest.TestCase):
                 patch.object(main.mqtt, "Client", return_value=client, create=True), \
                 patch.object(main.threading, "Event", return_value=event), \
                 patch.object(main.threading, "Thread", return_value=Mock()), \
+                patch.object(main.threading, "Timer", return_value=Mock()), \
                 patch.object(main.signal, "signal"):
             main.main()
 
